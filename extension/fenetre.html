@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<title>CreaNote</title>
+<link rel="stylesheet" href="fenetre.css">
+<button id="ou" aria-expanded="false"><small>Envoyer dans</small><b id="titre">Accueil</b><span aria-hidden="true">⌄</span></button>
+<div id="choix" hidden><input id="q" type="search" placeholder="Chercher un tableau" aria-label="Chercher un tableau"><div id="liste"></div></div>
+<p id="mot" role="status" hidden></p>
+<div id="actions">
+  <button id="page"><b>La page</b><small>Lien, titre et image</small></button>
+  <button id="shot"><b>Capture d'écran</b><small>Ce qui est visible</small></button>
+  <button id="text" hidden><b>Le texte sélectionné</b><small id="extrait"></small></button>
+</div>
+<section id="images" hidden><h2>Images de la page</h2><div id="grille"></div></section>
+<script type="module" src="fenetre.js"></script>
+</html>

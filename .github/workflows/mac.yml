@@ -1,0 +1,110 @@
+name: Application Mac
+# À la demande seulement. La version elle-même se publie depuis le Mac qui a la clé de signature : app/maj/publier.mjs.
+on:
+  workflow_dispatch:
+    inputs:
+      essai_maj:
+        description: Essayer une vraie mise à jour, avec une app à part et sans fabriquer d'installeur
+        type: boolean
+        default: false
+      essai_de:
+        description: Numéro d'une fabrication à essayer seulement, sans rien refabriquer
+        type: string
+        default: ""
+permissions:
+  contents: write
+  actions: read
+jobs:
+  essai:
+    if: inputs.essai_de
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: CreaNote-mac, path: pris, run-id: "${{ inputs.essai_de }}", github-token: "${{ github.token }}" }
+      - name: Lancement, clavier, images, exports et fermeture
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir volume && hdiutil attach -nobrowse -readonly -mountpoint "$PWD/volume" "$(find pris -name '*.dmg')"
+          cp -R volume/CreaNote.app . && hdiutil detach volume -quiet
+          app/essai-mac.sh "$PWD/CreaNote.app" essai || ko=1
+          # Le compte rendu et les captures se lisent aussi dans les annotations.
+          for f in essai/essai.txt essai/journal.txt; do sed 's/%/%25/g' $f | tr '\n' '|' | sed "s/^/::notice title=$(basename $f)::/; s/$/\n/"; done
+          # Une annotation ne dépasse pas 4 Ko : les captures sont déposées à part, sans branche, et citées par leur numéro.
+          for f in essai/*.jpg; do printf '{"encoding":"base64","content":"%s"}' "$(base64 -i $f | tr -d '\n')" | gh api "repos/$GITHUB_REPOSITORY/git/blobs" --input - --jq '"'$(basename $f)' \(.sha)"'; done | tr '\n' '|' | sed 's/^/::notice title=captures::/; s/$/\n/'
+          exit ${ko:-0}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with: { name: essai-mac, path: essai/, retention-days: 3 }
+  telephone:
+    if: ${{ !inputs.essai_de && !inputs.essai_maj }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Version téléphone et page des liens web, à déposer dans relay/public
+        run: |
+          rustup target add wasm32-unknown-unknown
+          mkdir outil && curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz | tar xz -C outil --strip-components=1
+          (cd ui && npm ci) && PATH="$PWD/outil:$PATH" node telephone/fabriquer.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: CreaNote-telephone, path: "relay/public/app/\nrelay/public/v/", if-no-files-found: error }
+  mac:
+    if: ${{ !inputs.essai_de }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: mac-${{ hashFiles('Cargo.lock') }}
+      - name: Essai d'une vraie mise à jour
+        if: inputs.essai_maj
+        run: |
+          (cd ui && npm ci && npm run build) && (cd app && npm ci)
+          node app/maj/essai.mjs fabriquer essai
+          tar -czf essai-maj.tar.gz essai
+          node app/maj/essai.mjs jouer essai
+      - uses: actions/upload-artifact@v4
+        if: inputs.essai_maj && !cancelled()
+        with:
+          name: essai-maj
+          path: essai-maj.tar.gz
+          retention-days: 3
+      - run: npm ci && npm run bundle
+        if: ${{ !inputs.essai_maj }}
+        working-directory: app
+      - name: Installeur avec sa fenêtre illustrée
+        if: ${{ !inputs.essai_maj }}
+        run: |
+          mkdir -p target/release/bundle/dmg
+          pipx run dmgbuild==2.0.0 -s app/dmg/reglages.py -D app=target/release/bundle/macos/CreaNote.app CreaNote target/release/bundle/dmg/CreaNote.dmg
+      - name: Essai de lancement et mesures
+        if: ${{ !inputs.essai_maj }}
+        run: |
+          app=target/release/bundle/macos/CreaNote.app
+          mkdir -p essai && cp -R tests/echantillon /tmp/donnees
+          CREANOTE_DONNEES=/tmp/donnees "$app/Contents/MacOS/creanote" > essai/journal.txt 2>&1 &
+          pid=$!
+          sleep 12
+          kill -0 $pid
+          screencapture -x essai/ecran.png || true
+          { du -sh "$app"; ls -l target/release/bundle/dmg; echo "Mémoire (Ko), application et processus WebKit :"; ps -axo rss,comm | grep -i -E "creanote|WebKit" | grep -v grep; codesign -dv "$app" 2>&1; footprint -a 2>/dev/null | grep -i -E "creanote|webkit" | head; } | tee essai/mesures.txt
+          kill $pid
+          sed 's/%/%25/g' essai/mesures.txt | tr '\n' '|' | sed 's/^/::notice title=Mesures::/; s/$/\n/'
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.essai_maj }}
+        with:
+          name: CreaNote-mac
+          path: |
+            target/release/bundle/dmg/*.dmg
+            essai/

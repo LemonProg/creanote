@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "creanote-relais",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  // L'installeur proposé aux invités, à déposer avant la mise en ligne : public/CreaNote.dmg
+  "assets": { "directory": "public" },
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }, { "name": "GATE", "class_name": "Gate" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }, { "tag": "v2", "new_sqlite_classes": ["Gate"] }],
+  "vars": {
+    // "1" : tout le monde peut ouvrir un partage, dans les limites ci-dessous. "0" : il faut la clé CREATE_KEY.
+    "OPEN": "1",
+    // Place par partage et pour tous les partages réunis. L'offre gratuite de Cloudflare s'arrête à 5 Go.
+    "ROOM_MB": "200",
+    "TOTAL_MB": "4000",
+    // Nouveaux partages par jour et par connexion internet.
+    "NEW_PER_DAY": "20",
+    // Un partage que personne n'ouvre pendant ce temps s'efface du serveur. Les copies restent sur les Mac.
+    "SLEEP_DAYS": "180"
+  }
+}

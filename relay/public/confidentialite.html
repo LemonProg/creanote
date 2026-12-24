@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confidentialité · CreaNote</title>
+<meta name="description" content="Ce que CreaNote garde sur ton Mac, ce que voit le serveur de partage et pendant combien de temps.">
+<link rel="icon" href="/icone.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:"Bricolage Grotesque";src:url(/bricolage.woff2) format("woff2");font-weight:400 800;font-display:swap}
+:root{color-scheme:light;-webkit-text-size-adjust:100%}
+body{margin:0;background:#e9edf0;color:#1f262d;font:18px/1.55 -apple-system,system-ui,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+header,main,footer{max-width:720px;margin-inline:auto;padding-inline:24px}
+header{padding-block:24px}header a{display:inline-flex;align-items:center;gap:11px;min-height:44px;color:inherit;text-decoration:none;font:700 21px "Bricolage Grotesque",system-ui,sans-serif}
+h1,h2{font-family:"Bricolage Grotesque",system-ui,sans-serif;letter-spacing:-.025em;line-height:1.1;text-wrap:balance}
+h1{font-size:clamp(36px,6vw,56px);margin:32px 0 12px}h2{font-size:26px;margin:44px 0 10px}
+p,ul{margin:0 0 14px}ul{padding-left:22px}li{margin-bottom:6px}
+.note{color:#55606b;font-size:16px}
+a{color:#0f6b5c}a:hover{color:#0a4a40}
+footer{padding-block:48px 64px;font-size:16px;display:flex;flex-wrap:wrap;gap:8px 24px}
+:focus-visible{outline:3px solid #0f6b5c;outline-offset:3px}
+</style>
+</head>
+<body>
+<header><a href="/"><svg width="36" height="36" viewBox="100 100 824 824" aria-hidden="true"><image href="/icone.svg" width="1024" height="1024"></image></svg>CreaNote</a></header>
+<main>
+<h1>Confidentialité</h1>
+<p class="note">En vigueur depuis la version 0.2.0 de CreaNote.</p>
+<p>CreaNote n’a ni compte, ni publicité, ni mesure d’audience. Ce site ne dépose aucun cookie.</p>
+<h2>Sur ton Mac</h2>
+<p>Tes tableaux sont enregistrés sur ton Mac. Rien n’en sort tant que tu n’as pas partagé un tableau, relié un téléphone, créé un lien web ou autorisé Claude.</p>
+<h2>Sur le serveur, quand tu partages</h2>
+<ul>
+<li><strong>Le contenu, chiffré.</strong> Textes, images, noms et commentaires sont chiffrés avant de partir. Le serveur n’a pas la clé. Ils restent jusqu’à l’arrêt du partage, ou 6 mois sans visite.</li>
+<li><strong>Ce qui reste visible.</strong> L’adresse IP pendant la connexion, les horaires, la taille des échanges et le nombre d’appareils reliés.</li>
+<li><strong>Une trace brouillée de l’adresse IP</strong>, seulement à la création d’un partage, pour compter les nouveaux partages du jour. Elle est effacée à la première création d’un jour suivant.</li>
+</ul>
+<p>Le serveur de CreaNote ne tient pas de journal des visites. Son hébergeur, Cloudflare, traite les adresses IP pour acheminer et protéger les connexions, y compris hors d’Europe : voir <a href="https://www.cloudflare.com/fr-fr/privacypolicy/">sa politique</a>.</p>
+<h2>Les mises à jour</h2>
+<p>Au lancement, l’application demande à ce site s’il existe une nouvelle version, et à GitHub si ce site ne répond pas. La demande ne contient rien de tes tableaux. Tu peux la couper dans Réglages.</p>
+<h2>Les autres services</h2>
+<ul>
+<li>Un lien, une vidéo ou une carte posés sur un tableau font appel au site concerné, YouTube, Vimeo ou OpenStreetMap par exemple.</li>
+<li>Si tu relies Claude, ce qu’il lit dans les tableaux que tu lui ouvres est envoyé à Anthropic.</li>
+</ul>
+<h2>Tes droits</h2>
+<p>Arrêter un partage ou couper un lien web efface la copie du serveur. Les personnes invitées gardent ce qu’elles ont déjà reçu.</p>
+<p>Ces données servent à faire marcher le partage que tu demandes et à protéger le serveur contre les abus. Tu peux demander à y accéder ou à les faire effacer. Comme il n’y a pas de compte, il faut joindre le lien du partage. Tu peux aussi t’adresser à la <a href="https://www.cnil.fr/">CNIL</a>.</p>
+</main>
+<footer><a href="/">Accueil</a><a href="/conditions">Conditions</a><a href="/confidentialite">Confidentialité</a><a href="https://github.com/LemonProg/creanote">Code source</a><a href="/privacy" lang="en" hreflang="en">English</a></footer>
+</body>
+</html>

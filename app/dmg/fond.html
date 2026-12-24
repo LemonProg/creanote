@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Fond de la fenêtre d'installation. `node app/dmg/fond.mjs` en tire fond.png et fond@2x.png.
+     La fenêtre montre 660 × 430 points ; le reste évite une bande vide si on l'agrandit.
+     Les icônes (112 points) sont posées par macOS, centrées en (185, 206) et (475, 206) : voir reglages.py. -->
+<html lang="fr">
+<meta charset="utf-8">
+<style>
+@font-face{font-family:"Bricolage Grotesque";src:url(../../relay/public/bricolage.woff2) format("woff2");font-weight:400 800}
+*{box-sizing:border-box}
+body{margin:0;width:1320px;height:860px;position:relative;overflow:hidden;color:#1f262d;font:13px/1.45 Inter,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;background:#e9edf0 radial-gradient(circle,#c6cfd6 1px,transparent 1.4px) 0 0/22px 22px}
+h1{position:absolute;left:0;top:30px;width:660px;margin:0;text-align:center;font:700 27px/1.15 "Bricolage Grotesque";letter-spacing:-.025em}
+h1 small{display:block;margin-top:4px;font-size:17px;font-weight:500;letter-spacing:-.01em;color:#4c5762}
+.carte{position:absolute;top:120px;width:190px;height:200px;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(25,35,45,.10),0 2px 6px rgba(25,35,45,.06)}
+.arrivee{background:#d9ece8;box-shadow:none;border:2px dashed #0f6b5c}
+svg{position:absolute;left:0;top:0}
+.note{position:absolute;left:90px;top:342px;width:480px;padding:8px 16px;font-size:12px;border-radius:5px;background:#fbf2cd;box-shadow:0 1px 2px rgba(25,35,45,.10),0 2px 6px rgba(25,35,45,.06);text-align:center}
+.note b{font-weight:600}
+</style>
+<h1>Glisse CreaNote dans Applications<small lang="en">Drag CreaNote into Applications</small></h1>
+<div class="carte" style="left:90px"></div>
+<div class="carte arrivee" style="left:380px"></div>
+<svg width="660" height="430" fill="none" stroke="#0f6b5c" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M294 226C312 196 344 194 364 214"/><path d="M365.5 199.5L365 215L349.5 214.5"/></svg>
+<div class="note"><b>Au premier lancement, macOS bloque l’app · macOS blocks the first launch</b><br>Réglages Système › Confidentialité et sécurité › Ouvrir quand même<br><span lang="en">System Settings › Privacy &amp; Security › Open Anyway</span></div>
+</html>

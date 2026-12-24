@@ -1,0 +1,2 @@
+{ "compilerOptions": { "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "strict": true,
+  "noImplicitAny": false, "lib": ["ES2023", "DOM", "DOM.Iterable"], "skipLibCheck": true, "types": [], "paths": { "@tel": ["./src/tel/ecran.ts"], "@pont": ["./src/tel/pont.ts"] } }, "include": ["src"] }

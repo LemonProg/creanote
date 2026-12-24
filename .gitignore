@@ -1,0 +1,17 @@
+target/
+node_modules/
+ui/dist/
+.wrangler/
+.DS_Store
+gen/
+
+donnees/
+relay/public/*.dmg
+relay/public/*.tar.gz
+relay/public/maj.json
+telephone/pkg/
+relay/public/app/
+relay/public/v/
+relay/public/_redirects
+relay/public/contact.txt
+relay/.dev.vars

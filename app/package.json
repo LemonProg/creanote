@@ -1,0 +1,1 @@
+{ "name": "creanote-app", "private": true, "scripts": { "tauri": "tauri", "bundle": "cd ../ui && npm ci && npm run build && cd ../app && tauri build" }, "devDependencies": { "@tauri-apps/cli": "^2" } }

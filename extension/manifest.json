@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "CreaNote",
+  "version": "0.0.0",
+  "description": "__MSG_desc__",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnDdDMArJ0s4gJ9yXIyH9kCy1+mutbfX58E3VkiV9KYrrDGvu86uCfgyuFquVqEqtBdDMSsU9Jat8pcDA05E9J+o3onneAm0Ms6g0yb9azS1p5TFshvVKoFFy/O23mha+dPY3v0LVxuHJFOkF14wFkC7aqX6SDP1/hZyVXra6TUIjzJEwTWSVGOYw4yoyr6o2b2JsE84fXqSHq4Re6bW0ed89Db5C3e5Gq59qiDq9UDTQafygJvofwP9/431+qNsPlOYp7PbG95+7hYKIB8+cYAON24hE3bt+6lOy5YU2bP4zms1FNSEC0E6JQyC6yy0f0/hBu4VyCh4Aa/p6GQdkjQIDAQAB",
+  "minimum_chrome_version": "120",
+  "icons": {
+    "16": "icone-16.png",
+    "32": "icone-32.png",
+    "48": "icone-48.png",
+    "128": "icone-128.png"
+  },
+  "action": {
+    "default_popup": "fenetre.html",
+    "default_title": "Envoyer dans CreaNote",
+    "default_icon": {
+      "16": "icone-16.png",
+      "32": "icone-32.png"
+    }
+  },
+  "background": {
+    "service_worker": "fond.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "contextMenus",
+    "nativeMessaging",
+    "storage"
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      }
+    }
+  },
+  "externally_connectable": {
+    "ids": []
+  }
+}

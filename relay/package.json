@@ -1,0 +1,38 @@
+{
+  "name": "creanote-relais",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "node preparer.mjs && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  },
+  "cloudflare": {
+    "bindings": {
+      "CREATE_KEY": {
+        "description": "A long password of your own. With it, your shares have no size limit, and you can close any share on this server."
+      },
+      "OPEN": {
+        "description": "`0`: only people with the key can start a share (recommended for a private server). `1`: anyone can, within the limits below."
+      },
+      "ROOM_MB": {
+        "description": "Space per share, in MB, for shares started without the key."
+      },
+      "TOTAL_MB": {
+        "description": "Space for all of them together, in MB. Cloudflare's free plan stops at 5 GB."
+      },
+      "NEW_PER_DAY": {
+        "description": "New shares per day and per internet connection, without the key."
+      },
+      "SLEEP_DAYS": {
+        "description": "Days without a visit before a share started without the key is erased."
+      }
+    }
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.5.1"
+  }
+}

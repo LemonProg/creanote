@@ -1,0 +1,55 @@
+[package]
+name = "creanote-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+blake3 = "1"
+chacha20poly1305 = "0.10"
+ed25519-dalek = "2"
+futures-util = "0.3"
+getrandom = "0.3"
+ironcalc_base = "0.9"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
+loro = { version = "1.21", default-features = false }
+mime_guess = "2"
+quick-xml = "0.42"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["sync", "macros"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
+docx-rs = { version = "0.4", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "fs"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+js-sys = "0.3"
+reqwest = { version = "0.12", default-features = false }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["WebSocket", "MessageEvent", "CloseEvent", "BinaryType"] }
+wasmtimer = { version = "0.4", features = ["tokio"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+dev-server = ["dep:axum"]
+
+[dependencies.axum]
+version = "0.8"
+features = ["ws"]
+optional = true
+
+[[bin]]
+name = "creanote-dev"
+required-features = ["dev-server"]

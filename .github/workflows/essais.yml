@@ -1,0 +1,37 @@
+name: Essais
+# Sur les propositions de changement, une fois le dépôt public : les machines y sont gratuites.
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  essais:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}
+      - name: Outils
+        run: |
+          rustup target add wasm32-unknown-unknown
+          mkdir outil && curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz | tar xz -C outil --strip-components=1
+          echo "$PWD/outil" >> "$GITHUB_PATH"
+          for d in ui relay tests; do (cd $d && npm ci); done
+      - name: Fabrication
+        run: |
+          (cd ui && npm run check && npm run build)
+          cargo test -p creanote-core
+          cargo build -p creanote-core --features dev-server --bin creanote-dev
+          node telephone/fabriquer.mjs
+      - name: Essais de bout en bout
+        run: cd tests && npm test
