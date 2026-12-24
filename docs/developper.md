@@ -17,9 +17,9 @@ Puis ouvre `http://localhost:7700` : c'est la même application, servie à un na
 | `extension` | extension du navigateur, embarquée dans l'application |
 | `ui` | interface (TypeScript, sans framework) ; téléphone dans `src/tel`, page des liens web dans `src/page` |
 | `relay` | serveur relais (Cloudflare Worker) |
-| `tests` | `npm test` : trois instances synchronisées, Claude, puis l'interface dans Chrome |
+| `tests` | `npm test` : trois instances synchronisées, Claude, puis l'interface dans Chromium |
 
-`npm test` demande `ui/dist`, `creanote-dev`, la version téléphone et un Chrome (`CHROME=<chemin>`). Une instance d'essai ne joint jamais le vrai serveur.
+`npm test` demande `ui/dist`, `creanote-dev`, la version téléphone et un Chromium (`CHROME=<chemin>`). Google Chrome ne suffit pas : il refuse de charger l'extension depuis un dossier. Une instance d'essai ne joint jamais le vrai serveur.
 
 ## Comment ça marche
 

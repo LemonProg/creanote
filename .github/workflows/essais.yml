@@ -34,4 +34,7 @@ jobs:
           cargo build -p creanote-core --features dev-server --bin creanote-dev
           node telephone/fabriquer.mjs
       - name: Essais de bout en bout
-        run: cd tests && npm test
+        # Chrome refuse maintenant de charger une extension depuis un dossier : il faut Chromium, celui de Playwright.
+        run: |
+          cd tests && npx playwright-core install --with-deps chromium
+          CHROME=$(node -p 'require("playwright-core").chromium.executablePath()') npm test
