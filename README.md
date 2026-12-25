@@ -49,17 +49,20 @@ The app speaks English and French.
 
 ## Claude in your boards
 
-CreaNote comes with its own MCP server, so [Claude](https://claude.ai/download) can read your boards and draw on them. It runs on your Mac, inside the app.
+CreaNote comes with its own MCP server, so [Claude](https://claude.ai/download) can do on them what you do by hand. It runs on your Mac, inside the app.
 
 <img src="docs/images/en/storyboard.webp" alt="A four-shot storyboard drawn by Claude in CreaNote, with an Undo button">
 
 Try asking:
 
 - "Make me a six-shot storyboard for a sunrise scene."
+- "Make a storyboard with the images in my Scouting folder."
 - "Turn this brief into a board with a palette, a schedule and tasks."
 - "Read my Atlas film board and tell me what is missing."
 
-**What it can do.** Create boards, storyboards, notes, columns, to-do lists, tables, colors, arrows and SVG drawings; read your boards and look at their images; edit cards or move them to the trash.
+**What it can do.** Place your images and files, from the web or your Mac, without redrawing them; add text, links with previews, columns, dated tasks, tables, places, comments, colors, arrows and drawings; edit, arrange, move or copy cards; search, export, bring back an older version.
+
+**What it does not do.** Share a board, invite someone, change your settings or its own access, empty the trash: that stays with you.
 
 **You stay in control.** Claude can access nothing by default: you decide board by board, to read only or to edit. Everything it does shows up live and can be undone.
 

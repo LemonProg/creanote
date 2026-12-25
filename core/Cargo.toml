@@ -24,6 +24,7 @@ tokio = { version = "1", default-features = false, features = ["sync", "macros"]
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 docx-rs = { version = "0.4", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }

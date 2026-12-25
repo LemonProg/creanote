@@ -516,8 +516,8 @@ export async function openClaude() {
     const i = await rpc("claude", { b }).catch(fail);
     if (!i || !body.isConnected) return;
     S.board.id === b && (S.board.claude = i.on ? i.here.level : 0); emit("chrome");
-    const what = h("p.note", null, "Ce que Claude lit dans un tableau autorisé, textes et images, est envoyé à Anthropic pour qu'il te réponde. Il ne voit pas les autres.");
-    if (!i.on) return body.replaceChildren(h("p", null, "Demande un storyboard, un moodboard ou un plan à Claude : il le dessine directement ici. Tu choisis à quels tableaux il a accès, et tout ce qu'il fait peut s'annuler."), what,
+    const what = h("p.note", null, "Ce que Claude lit dans un tableau autorisé, textes et images, est envoyé à Anthropic pour qu'il te réponde. Il ne voit pas les autres. À ta demande, CreaNote pose aussi des images du web ou de ce Mac.");
+    if (!i.on) return body.replaceChildren(h("p", null, "Demande un storyboard, un moodboard ou un planning à Claude : il le compose directement ici, avec tes images. Tu choisis à quels tableaux il a accès, et tout ce qu'il fait peut s'annuler."), what,
       h("div.row.end", null, h("button.primary", { onclick: async () => { await rpc("claude_set", { on: true }); await link(); show(); } }, icon("wand", 15), "Relier Claude")));
     const via = i.here.via !== null ? ` Suit « ${i.here.via || "Accueil"} », qui le contient.` : "";
     const others = i.boards.filter((x: any) => x.id !== b);

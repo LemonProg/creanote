@@ -38,8 +38,9 @@ export async function readArchive(f: Blob) {
 export const chooseArchive = () => { const i = h<HTMLInputElement>("input", { type: "file", accept: ".creanote", onchange: () => i.files?.[0] && readArchive(i.files[0]) }); i.click(); };
 
 // --- Nouveautés --------------------------------------------------------------------------
-const NEWS = "0.2.0";
+const NEWS = "0.3.0";
 const LIST: [Icon, string, string][] = [
+  ["wand", "Claude pose tes vraies images", "Donne-lui des adresses web ou des fichiers de ton Mac : il les range dans un storyboard sans les redessiner. Il ajoute aussi liens, fichiers, tâches datées et commentaires, et range tes cartes. Quitte puis rouvre Claude après la mise à jour."],
   ["users", "Partager sans rien régler", "Ni compte, ni clé, ni adresse : ouvre un tableau, puis Partager. Tu peux aussi passer par ton propre serveur : Réglages, puis Serveur de partage."],
   ["globe", "En français et en anglais", "CreaNote suit la langue de ton Mac. Pour en choisir une autre : Réglages, puis Langue."],
   ["archive", "Une sauvegarde automatique", "Branche un disque, choisis un dossier dans Réglages : CreaNote y copie tous tes tableaux, chiffrés, et s'en occupe ensuite tout seul."],

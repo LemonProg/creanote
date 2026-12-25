@@ -13,7 +13,7 @@ try {
   const mk = (id, v) => ({ o: "new", id, v }), text = (t) => ({ r: 0, d: [[t + "\n", {}]] }), film = await A.rpc("new_board", { title: "Film" });
   const img = (await (await fetch(A.url + "/bytes/add_file?name=a.png", { method: "POST", body: readFileSync(new URL("../relay/public/tableau.webp", import.meta.url)) })).json()).ok;
   await A.rpc("apply", { groups: [{ b: home, ops: [mk("cfilm", { type: "board", ref: film, x: 0, y: 0 })] }, { b: film, ops: [mk("n", { type: "note", x: 40, y: 40, w: 260, text: text("Repérages") }), mk("i", { type: "image", x: 340, y: 40, w: 300, ...img })] }] });
-  await A.rpc("settings", { news: "0.2.0" });
+  await A.rpc("settings", { news: "0.3.0" });
   const browser = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] });
   const ask = { dir: disk };
   const open = async (inst) => { const p = await browser.newPage({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: shots ? 2 : 1 }); p.on("pageerror", (e) => errors.push(e.stack)); p.on("dialog", (d) => (ask.dir ? d.accept(ask.dir) : d.dismiss())); p.setDefaultTimeout(5000); await p.goto(inst.url); await p.waitForSelector("body.ready"); return p; };

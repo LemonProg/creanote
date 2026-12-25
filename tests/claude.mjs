@@ -21,7 +21,7 @@ try {
 
   assert.equal(statSync(dir + "/claude.sock").mode & 0o777, 0o600);
   const init = await c.ask("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "essai", version: "1" } });
-  assert.equal(init.result.serverInfo.name, "creanote"); assert.equal((await c.ask("tools/list")).result.tools.length, 10);
+  assert.equal(init.result.serverInfo.name, "creanote"); assert.equal((await c.ask("tools/list")).result.tools.length, 21);
   await until("Claude vu", async () => (await app.rpc("claude")).seen);
   for (const t of ["lister_tableaux", "storyboard", "creer_tableau", "annuler"]) await assert.rejects(c.use(t, { titre: "x", plans: PLANS }), /n'a pas activé Claude/);
   step("rien sans l'accord de la personne");

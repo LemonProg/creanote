@@ -49,17 +49,20 @@ L'application est en français et en anglais.
 
 ## Claude dans tes tableaux
 
-CreaNote contient son propre serveur MCP : [Claude](https://claude.ai/download) peut donc lire tes tableaux et y dessiner. Tout passe par l'application, sur ton Mac.
+CreaNote contient son propre serveur MCP : [Claude](https://claude.ai/download) peut donc y faire ce que tu fais à la main. Tout passe par l'application, sur ton Mac.
 
 <img src="docs/images/storyboard.webp" alt="Un storyboard de quatre plans dessiné par Claude dans CreaNote, avec un bouton Annuler">
 
 Demande-lui par exemple :
 
 - « Fais-moi un storyboard de six plans pour une scène au lever du jour. »
+- « Fais un storyboard avec les images de mon dossier Repérages. »
 - « Transforme ce brief en tableau, avec une palette, un planning et des tâches. »
 - « Lis mon tableau Film Atlas et dis-moi ce qui manque. »
 
-**Ce qu'il sait faire.** Créer des tableaux, des storyboards, des notes, des colonnes, des listes de tâches, des tableurs, des couleurs, des flèches et des dessins ; lire tes tableaux et regarder leurs images ; modifier des cartes ou les mettre à la corbeille.
+**Ce qu'il sait faire.** Poser tes images et tes fichiers, depuis le web ou ton Mac, sans les redessiner ; ajouter textes, liens avec aperçu, colonnes, tâches datées, tableurs, lieux, commentaires, couleurs, flèches et dessins ; modifier, ranger, déplacer ou copier des cartes ; chercher, exporter, retrouver une ancienne version.
+
+**Ce qu'il ne fait pas.** Partager un tableau, inviter quelqu'un, changer tes réglages ou ses propres accès, vider la corbeille : cela reste à toi.
 
 **Tu gardes la main.** Au départ, Claude n'a accès à rien : tu choisis tableau par tableau, en lecture ou en modification. Tout ce qu'il fait apparaît en direct et s'annule.
 

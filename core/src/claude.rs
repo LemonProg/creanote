@@ -17,6 +17,11 @@ use std::{
     collections::HashMap,
     sync::{Arc, MutexGuard},
 };
+mod gestes;
+mod sources;
+pub(crate) use gestes::{LAYOUTS, SHAPES};
+use sources::Sources;
+pub(crate) use sources::decode;
 
 pub const COLORS: [&str; 11] = ["jaune", "peche", "rouge", "rose", "lilas", "bleu", "ciel", "menthe", "vert", "gris", "noir"];
 pub const ICONS: [&str; 18] = [
@@ -129,7 +134,10 @@ fn height(items: &Items, id: &str, v: &Value, w: f64) -> f64 {
         "table" => 32.0 + if v["title"].is_null() { 0.0 } else { 36.0 } + 32.0 * v.as_object().map_or(0, |o| o.keys().filter(|k| k.starts_with("r:")).count()) as f64,
         "ink" => v["h"].as_f64().unwrap_or(100.0),
         "map" => 230.0,
-        "comment" => 120.0,
+        "comment" => 60.0 + kids(items, Some(id)).iter().map(|(_, k)| text_height(&k["text"]["d"], w) + 40.0).sum::<f64>(),
+        "link" if v["prev"].is_string() => 142.0 + 190.0,
+        "file" if v["prev"].is_string() => 62.0 + 240.0,
+        "file" if s(v, "mime").starts_with("video/") => 40.0 + w * 0.5625,
         "line" => 0.0,
         _ => 142.0,
     };
@@ -295,8 +303,15 @@ impl Core {
                 _ => items.get(s(u, "id")).map_or(Value::Null, |v| v[&k].clone()),
             };
         }
-        let id = self.claude_note(board, what, Some(&json!(undo)))?;
+        if done.is_err() {
+            self.claude_note(board, what, Some(&json!(undo)))?;
+        }
         done?;
+        self.claude_tell(board, what, &json!(undo))
+    }
+    /// Note une action faite, avec de quoi la défaire, et la montre à la personne.
+    fn claude_tell(&self, board: &str, what: &str, undo: &Value) -> Result<i64> {
+        let id = self.claude_note(board, what, Some(undo))?;
         (self.sink)(json!({"t": "claude", "id": id, "b": board, "title": self.info(board)?["title"], "what": t(what)}));
         Ok(id)
     }
@@ -319,6 +334,10 @@ impl Core {
     /// Crée un tableau rempli, dans `parent` ou sur l'accueil, où Claude n'a accès qu'à ce qu'il crée.
     fn claude_board(&mut self, parent: Option<&str>, title: &str, meta: Value, what: &str, inside: Draft) -> Result<(String, Vec<Value>)> {
         let id = new_id();
+        self.claude_put(&id, parent, title, meta, what, inside)
+    }
+    fn claude_put(&mut self, id: &str, parent: Option<&str>, title: &str, meta: Value, what: &str, inside: Draft) -> Result<(String, Vec<Value>)> {
+        let id = id.to_string();
         let at = parent.map_or_else(|| self.home(), String::from);
         let items = self.glance(&at)?.1;
         let z = zone(&items);
@@ -347,6 +366,11 @@ impl Core {
             .optional()?;
         let Some((id, undo, board, what)) = row else { bail!("Il n'y a plus rien à annuler.") };
         let undo: Vec<Value> = serde_json::from_str(&undo)?;
+        if let Some(u) = undo.first().filter(|u| u["o"] == "move") {
+            self.claude_back(u)?;
+            self.store.db.execute("UPDATE claude_log SET undone=1 WHERE id=?", [id])?;
+            return Ok(json!({"what": what, "b": board, "changed": true, "kept": 0}));
+        }
         let mut groups: Vec<Value> = vec![];
         let (mut kept, mut seen) = (0, HashMap::new());
         for u in undo.iter().rev() {
@@ -399,6 +423,9 @@ struct Draft {
     /// Tableaux à créer : identifiant, titre, réglages, contenu.
     boards: Vec<(String, String, Value, Vec<Value>)>,
     made: Vec<Value>,
+    /// Cartes dont l'image ou le fichier n'a pas pu être chargé, et leurs « ref ».
+    missing: Vec<Value>,
+    lost: Vec<String>,
 }
 
 impl Draft {
@@ -425,96 +452,117 @@ fn image_card(core: &Core, svg: &str, name: &str) -> Result<Value> {
     Ok(json!({"type": "image", "file": file, "name": name, "mime": "image/svg+xml", "size": d.svg.len(), "nw": d.w, "nh": d.h}))
 }
 
-/// Traduit une carte décrite par Claude. `parent` : la colonne qui la contient.
-fn card(core: &Core, d: &mut Draft, a: &Value, parent: Option<(&str, usize)>) -> Result<String> {
+/// Champs propres à la création d'une carte, en plus des réglages communs.
+const NEW: [&str; 24] = [
+    "type", "ref", "x", "y", "titre", "texte", "legende", "url", "hex", "svg", "source", "lieu", "sur", "tableau", "taches", "lignes", "cartes", "icone", "modele", "de", "vers", "colonne",
+    "rang", "id",
+];
+/// Où va une carte : dans une colonne ou une liste, à cette place.
+type Slot<'a> = Option<(&'a str, f64)>;
+
+/// Traduit une carte décrite par Claude. `parent` : la colonne qui la contient. Rien si son image manque.
+fn card(core: &Core, src: &Sources, d: &mut Draft, a: &Value, parent: Slot) -> Result<Option<String>> {
     let id = new_id();
     let kind = need(a, "type")?;
-    if parent.is_some() && matches!(kind, "colonne" | "ligne") {
-        bail!("Une colonne ne peut pas contenir de carte « {kind} ».");
+    gestes::known(a, &NEW)?;
+    let holder = parent.and_then(|(p, _)| d.items.get(p)).map(|v| s(v, "type").to_string());
+    let list_of_tasks = holder.as_deref() == Some("todo");
+    if parent.is_some() && matches!(kind, "colonne" | "ligne") || list_of_tasks != (kind == "tache") {
+        match kind {
+            "tache" => bail!("Une tâche se range dans une liste : donne son identifiant dans « colonne »."),
+            _ => bail!("Une colonne ne peut pas contenir de carte « {kind} »."),
+        }
     }
     let text = |k: &str| a[k].as_str().map(markdown::parse);
     let name = a["titre"].as_str().map(title);
     let mut v = match kind {
         "note" => json!({"type": "note", "text": markdown::parse(need(a, "texte")?)}),
+        "tache" => json!({"type": "task", "text": markdown::parse(need(a, "texte")?), "done": (a["fait"] == true).then_some(true)}),
         "colonne" => json!({"type": "column", "title": name.clone().unwrap_or_default()}),
         "taches" => json!({"type": "todo", "title": name}),
+        "image" | "fichier" => match src.file(need(a, "source")?, kind == "image") {
+            Ok(mut v) => {
+                if let Some(n) = &name {
+                    let ext = s(&v, "name").rsplit_once('.').map(|e| format!(".{}", e.1)).unwrap_or_default();
+                    v["name"] = json!(if n.ends_with(&ext) { n.clone() } else { format!("{n}{ext}") });
+                }
+                v
+            }
+            Err(e) => {
+                d.missing.push(json!({"source": a["source"], "raison": t(&e.to_string())}));
+                d.lost.extend(a["ref"].as_str().map(String::from));
+                return Ok(None);
+            }
+        },
         "lien" => {
             let url = need(a, "url")?.trim();
             if !markdown::safe_url(url) {
                 bail!("Adresse refusée : {url}");
             }
-            json!({"type": "link", "url": url, "title": name})
+            let mut v = json!({"type": "link", "url": url, "title": name});
+            if let Some(p) = src.link(url) {
+                v["title"] = json!(name.as_deref().or(p["title"].as_str()));
+                for (k, x) in [("desc", &p["desc"]), ("prev", &p["prev"]), ("seen", &json!(true))] {
+                    v[k] = x.clone();
+                }
+            }
+            v
         }
+        "lieu" => {
+            let q = need(a, "lieu")?.trim();
+            match src.place(q) {
+                Ok(p) => json!({"type": "map", "place": p["place"], "lat": p["lat"], "lon": p["lon"]}),
+                Err(e) => {
+                    // La carte garde l'adresse : la personne n'a plus qu'à la corriger.
+                    d.missing.push(json!({"source": q, "raison": t(&e.to_string())}));
+                    json!({"type": "map", "place": q})
+                }
+            }
+        }
+        "commentaire" => return comment(core, d, a, id, parent).map(Some),
         "couleur" => json!({"type": "swatch", "hex": hex(a)?, "title": name}),
         "document" => json!({"type": "doc", "title": name.clone().unwrap_or_default(), "text": text("texte").unwrap_or(json!([["\n", {}]]))}),
         "croquis" => json!({"type": "sketch", "sw": 1000, "sh": 562}),
         "dessin" => image_card(core, need(a, "svg")?, name.as_deref().unwrap_or(&t("Dessin")))?,
-        "tableur" => {
-            let rows = list(&a["lignes"]);
-            let cols = rows.iter().map(|r| list(r).len()).max().unwrap_or(0);
-            if cols == 0 || cols > 40 || rows.len() > 400 {
-                bail!("Un tableur a entre 1 et 400 lignes, et entre 1 et 40 colonnes.");
-            }
-            let mut t = json!({"type": "table", "title": name});
-            let axis = |n: usize| (0..n).map(|_| new_id()[..8].to_string()).collect::<Vec<_>>();
-            let (r, k) = (axis(rows.len()), axis(cols));
-            for (i, x) in r.iter().enumerate() {
-                t[format!("r:{x}")] = json!({"o": i});
-            }
-            for (i, x) in k.iter().enumerate() {
-                t[format!("k:{x}")] = json!({"o": i, "w": 120});
-            }
-            for (i, row) in rows.iter().enumerate() {
-                for (j, c) in list(row).iter().enumerate() {
-                    let c = c.as_str().map_or_else(|| if c.is_null() { String::new() } else { c.to_string() }, String::from);
-                    if !c.is_empty() {
-                        t[format!("c:{}:{}", r[i], k[j])] = json!({"v": c});
-                    }
-                }
-            }
-            t
-        }
+        "tableur" => sheet(a, name.clone())?,
         "tableau" => {
-            let meta = json!({"color": color(a)?.unwrap_or("bleu"), "icon": icon(a)?});
+            let meta = json!({"color": color(a)?.unwrap_or("bleu"), "icon": icon(a)?, "tpl": (a["modele"] == true).then_some(true)});
             let (b, mut sub) = (new_id(), Draft::default());
             if !list(&a["cartes"]).is_empty() {
-                cards(core, &mut sub, list(&a["cartes"]))?;
+                cards(core, src, &mut sub, list(&a["cartes"]))?;
             }
+            d.missing.extend(sub.missing);
             d.boards.push((b.clone(), name.clone().unwrap_or_else(|| t("Sans titre")), meta, sub.ops));
             d.boards.extend(sub.boards);
             json!({"type": "board", "ref": b})
         }
+        "raccourci" => {
+            let b = need(a, "tableau")?;
+            core.claude_may(b, READ)?;
+            json!({"type": "board", "ref": b, "sc": true})
+        }
         "ligne" => {
-            let end = |k: &str| -> Result<Value> {
-                let n = need(a, k)?;
-                let id = d.refs.get(n).cloned().or_else(|| d.items.contains_key(n).then(|| n.to_string()));
-                let id = id.ok_or_else(|| anyhow!("La ligne vise « {n} », qui n'est ni une carte du tableau ni une « ref » de cet appel."))?;
-                Ok(json!({"id": id, "x": 0, "y": 0}))
-            };
-            let mut l = json!({"type": "line", "a": end("de")?, "b": end("vers")?, "label": a["texte"].as_str().map(title), "color": color(a)?});
-            if a["fleche"] == false {
-                l["ha"] = json!(false);
+            if ["de", "vers"].iter().any(|k| d.lost.iter().any(|r| a[*k] == **r)) {
+                return Ok(None);
             }
-            if a["pointilles"] == true {
-                l["dash"] = json!(true);
+            let mut l = json!({"type": "line", "label": a["texte"].as_str().map(title)});
+            for (k, n) in [("a", "de"), ("b", "vers")] {
+                l[k] = tip(&d.items, &d.refs, a, n)?;
             }
             l
         }
         _ => bail!("Type de carte inconnu : {kind}."),
     };
-    if kind != "ligne" && kind != "tableau" && let Some(c) = color(a)? {
-        v[if matches!(kind, "note" | "colonne" | "taches" | "document" | "tableur") { "color" } else { "strip" }] = json!(c);
-    }
-    if matches!(kind, "dessin" | "lien" | "croquis") && let Some(c) = text("legende") {
+    if matches!(kind, "dessin" | "image" | "fichier" | "lien" | "lieu" | "croquis") && let Some(c) = text("legende") {
         v["cap"] = c;
     }
-    if !matches!(kind, "ligne" | "tableur" | "tableau" | "document") && let Some(w) = given(a, "largeur", 80.0, 2000.0) {
+    if !matches!(kind, "ligne" | "tableur" | "tableau" | "raccourci" | "tache" | "document") && let Some(w) = given(a, "largeur", 80.0, 2000.0) {
         v["w"] = json!(w);
     }
     match parent {
         Some((p, at)) => {
             v["in"] = json!(p);
-            v["o"] = json!(at + 1);
+            v["o"] = json!(at);
         }
         None if kind != "ligne" => {
             for k in ["x", "y"] {
@@ -523,22 +571,85 @@ fn card(core: &Core, d: &mut Draft, a: &Value, parent: Option<(&str, usize)>) ->
         }
         None => {}
     }
+    for (k, x) in gestes::settings(src, &s(&v, "type").to_string(), &v, a)? {
+        v[k] = x;
+    }
     d.add(&id, v, a["ref"].as_str());
     match kind {
         "colonne" => {
             for (i, c) in list(&a["cartes"]).iter().enumerate() {
-                card(core, d, c, Some((&id, i)))?;
+                card(core, src, d, c, Some((&id, i as f64 + 1.0)))?;
             }
         }
         "taches" => {
             for (i, t) in list(&a["taches"]).iter().enumerate() {
-                let (t, done) = t.as_str().map_or((s(t, "texte"), t["fait"] == true), |t| (t, false));
-                d.add(&new_id(), json!({"type": "task", "in": id, "o": i + 1, "text": markdown::parse(t), "done": done.then_some(true)}), None);
+                let mut t = t.as_str().map_or_else(|| t.clone(), |x| json!({"texte": x}));
+                t["type"] = json!("tache");
+                card(core, src, d, &t, Some((&id, i as f64 + 1.0)))?;
             }
         }
         _ => {}
     }
-    Ok(id)
+    Ok(Some(id))
+}
+/// Une extrémité de ligne : la carte visée, par sa « ref » ou son identifiant.
+fn tip(items: &Items, refs: &HashMap<String, String>, a: &Value, k: &str) -> Result<Value> {
+    let n = need(a, k)?;
+    let id = refs.get(n).cloned().or_else(|| items.contains_key(n).then(|| n.to_string()));
+    let id = id.ok_or_else(|| anyhow!("La ligne vise « {n} », qui n'est ni une carte du tableau ni une « ref » de cet appel."))?;
+    Ok(json!({"id": id, "x": 0, "y": 0}))
+}
+/// Un message, dans un fil existant ou nouveau. Il part du compte de la personne : le nom de Claude le précède.
+fn comment(core: &Core, d: &mut Draft, a: &Value, id: String, parent: Slot) -> Result<String> {
+    let mut words = vec![json!([t("Claude : "), {"b": true}])];
+    words.extend(list(&markdown::parse(need(a, "texte")?)).to_vec());
+    let on = a["sur"].as_str().map(|n| d.refs.get(n).cloned().unwrap_or_else(|| n.to_string()));
+    if let Some(o) = &on {
+        let v = d.items.get(o).filter(|v| !v["del"].is_number()).ok_or_else(|| anyhow!("Carte introuvable : {o}. Relis le tableau."))?;
+        if matches!(s(v, "type"), "line" | "msg") {
+            bail!("Un commentaire se pose sur une carte ou dans un fil existant.");
+        }
+    }
+    let thread = match on.as_ref().filter(|o| d.items[*o]["type"] == "comment") {
+        Some(o) => o.clone(),
+        None => {
+            let mut v = json!({"type": "comment", "on": on, "x": given(a, "x", -1e6, 1e6), "y": given(a, "y", -1e6, 1e6)});
+            if let (None, Some((p, at))) = (&on, parent) {
+                v["in"] = json!(p);
+                v["o"] = json!(at);
+            }
+            d.add(&id, v, a["ref"].as_str());
+            id
+        }
+    };
+    let o = gestes::rank(&d.items, &thread, None);
+    d.add(&new_id(), json!({"type": "msg", "in": thread, "o": o, "by": core.me, "at": now(), "text": words}), None);
+    Ok(thread)
+}
+fn sheet(a: &Value, name: Option<String>) -> Result<Value> {
+    let rows = list(&a["lignes"]);
+    let cols = rows.iter().map(|r| list(r).len()).max().unwrap_or(0);
+    if cols == 0 || cols > 40 || rows.len() > 400 {
+        bail!("Un tableur a entre 1 et 400 lignes, et entre 1 et 40 colonnes.");
+    }
+    let mut t = json!({"type": "table", "title": name});
+    let axis = |n: usize| (0..n).map(|_| new_id()[..8].to_string()).collect::<Vec<_>>();
+    let (r, k) = (axis(rows.len()), axis(cols));
+    for (i, x) in r.iter().enumerate() {
+        t[format!("r:{x}")] = json!({"o": i});
+    }
+    for (i, x) in k.iter().enumerate() {
+        t[format!("k:{x}")] = json!({"o": i, "w": 120});
+    }
+    for (i, row) in rows.iter().enumerate() {
+        for (j, c) in list(row).iter().enumerate() {
+            let c = c.as_str().map_or_else(|| if c.is_null() { String::new() } else { c.to_string() }, String::from);
+            if !c.is_empty() {
+                t[format!("c:{}:{}", r[i], k[j])] = json!({"v": c});
+            }
+        }
+    }
+    Ok(t)
 }
 fn icon(a: &Value) -> Result<Option<&str>> {
     match a["icone"].as_str() {
@@ -548,7 +659,7 @@ fn icon(a: &Value) -> Result<Option<&str>> {
 }
 
 /// Pose plusieurs cartes. Celles sans position se rangent sous l'existant, en rangées.
-fn cards(core: &Core, d: &mut Draft, l: &[Value]) -> Result<()> {
+fn cards(core: &Core, src: &Sources, d: &mut Draft, l: &[Value]) -> Result<()> {
     if l.is_empty() || l.len() > 200 {
         bail!("Il faut entre 1 et 200 cartes par appel.");
     }
@@ -558,9 +669,25 @@ fn cards(core: &Core, d: &mut Draft, l: &[Value]) -> Result<()> {
     // Les lignes en dernier : elles visent d'autres cartes.
     for line in [false, true] {
         for a in l.iter().filter(|a| (a["type"] == "ligne") == line) {
-            let id = card(core, d, a, None)?;
-            d.made.push(json!({"id": id, "ref": a["ref"], "type": a["type"]}));
+            let slot = match a["colonne"].as_str() {
+                None => None,
+                Some("a_trier") => Some((UNSORTED.to_string(), now() as f64 + d.made.len() as f64)),
+                Some(c) => {
+                    let c = d.refs.get(c).cloned().unwrap_or_else(|| c.to_string());
+                    if d.items.get(&c).is_none_or(|v| !matches!(s(v, "type"), "column" | "todo") || v["del"].is_number()) {
+                        bail!("Colonne ou liste introuvable : {c}. Relis le tableau.");
+                    }
+                    let at = gestes::rank(&d.items, &c, a["rang"].as_u64().map(|n| n as usize));
+                    Some((c, at))
+                }
+            };
+            if let Some(id) = card(core, src, d, a, slot.as_ref().map(|s| (s.0.as_str(), s.1)))? {
+                d.made.push(json!({"id": id, "ref": a["ref"], "type": a["type"]}));
+            }
         }
+    }
+    if d.ops.len() == first && let Some(m) = d.missing.first() {
+        bail!("Rien n'a pu être chargé. {} : {}", s(m, "source"), s(m, "raison"));
     }
     let (x0, mut x, mut y, mut low) = {
         let (x, y) = start.map_or((40.0, 40.0), |z| (z[0], z[3] + 50.0));
@@ -569,7 +696,7 @@ fn cards(core: &Core, d: &mut Draft, l: &[Value]) -> Result<()> {
     for n in first..d.ops.len() {
         let id = s(&d.ops[n], "id").to_string();
         let mut v = d.items[&id].clone();
-        if !v["in"].is_null() || v["type"] == "line" {
+        if !v["in"].is_null() || !v["on"].is_null() || v["type"] == "line" {
             continue;
         }
         if v["x"].is_null() || v["y"].is_null() {
@@ -594,7 +721,7 @@ fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n > 1 { "s" } else { "" })
 }
 
-fn describe(core: &Core, items: &Items, id: &str, v: &Value) -> Result<Value> {
+fn describe(core: &Core, people: &[(String, Value)], items: &Items, id: &str, v: &Value) -> Result<Value> {
     let mut o = Map::new();
     let kind = match s(v, "type") {
         "column" => "colonne",
@@ -605,6 +732,7 @@ fn describe(core: &Core, items: &Items, id: &str, v: &Value) -> Result<Value> {
         "table" => "tableur",
         "doc" => "document",
         "sketch" => "croquis",
+        "board" if v["sc"] == true => "raccourci",
         "board" => "tableau",
         "file" => "fichier",
         "map" => "lieu",
@@ -636,9 +764,10 @@ fn describe(core: &Core, items: &Items, id: &str, v: &Value) -> Result<Value> {
     if s(v, "type") == "task" {
         o.insert("fait".into(), json!(v["done"] == true));
     }
-    if v["due"].is_number() {
-        o.insert("echeance_ms".into(), v["due"].clone());
+    if s(v, "type") == "msg" {
+        o.insert("de".into(), people.iter().find(|p| v["by"] == p.0).map_or(Value::Null, |p| p.1["name"].clone()));
     }
+    gestes::tell(core, people, v, &mut o);
     let tags: Vec<&str> = v.as_object().into_iter().flatten().filter(|(k, _)| k.starts_with("l:")).filter_map(|(_, l)| l["n"].as_str()).collect();
     if !tags.is_empty() {
         o.insert("etiquettes".into(), json!(tags));
@@ -666,14 +795,14 @@ fn describe(core: &Core, items: &Items, id: &str, v: &Value) -> Result<Value> {
     }
     let mut inside = vec![];
     for (i, k) in kids(items, Some(id)) {
-        inside.push(describe(core, items, i, k)?);
+        inside.push(describe(core, people, items, i, k)?);
     }
     if !inside.is_empty() {
         o.insert("cartes".into(), json!(inside));
     }
     let mut pins = vec![];
     for (i, c) in items.iter().filter(|(_, c)| c["on"] == *id && !c["del"].is_number()) {
-        pins.push(describe(core, items, i, c)?);
+        pins.push(describe(core, people, items, i, c)?);
     }
     if !pins.is_empty() {
         o.insert("commentaires".into(), json!(pins));
@@ -710,7 +839,7 @@ pub fn call(app: &Arc<App>, name: &str, a: &Value) -> Result<Value> {
                     Some(p) if c.claude_level(&p)?.0 >= READ => Some(p),
                     _ => None,
                 };
-                out.push(json!({"id": id, "titre": title, "dans": parent, "acces": if l == WRITE { "lecture et dessin" } else { "lecture seule" }}));
+                out.push(json!({"id": id, "titre": title, "dans": parent, "modele": (c.info(&id)?["tpl"] == true).then_some(true), "acces": if l == WRITE { "lecture et dessin" } else { "lecture seule" }}));
                 if out.len() == 300 {
                     break;
                 }
@@ -726,12 +855,13 @@ pub fn call(app: &Arc<App>, name: &str, a: &Value) -> Result<Value> {
             c.claude_may(id, READ)?;
             let (meta, items) = c.glance(id)?;
             c.claude_note(id, "A lu le tableau", None)?;
+            let people = c.claude_people(id)?;
             let (top, lines): (Vec<_>, Vec<_>) = kids(&items, None).into_iter().partition(|(_, v)| v["type"] != "line");
             let from = a["debut"].as_u64().unwrap_or(0) as usize;
-            let mut o = json!({"titre": meta["title"], "nombre_de_cartes": top.len(), "zone_occupee": zone(&items).map(|z| json!({"gauche": z[0] as i64, "haut": z[1] as i64, "droite": z[2] as i64, "bas": z[3] as i64}))});
+            let mut o = json!({"titre": meta["title"], "couleur": meta["color"], "icone": meta["icon"], "nombre_de_cartes": top.len(), "zone_occupee": zone(&items).map(|z| json!({"gauche": z[0] as i64, "haut": z[1] as i64, "droite": z[2] as i64, "bas": z[3] as i64}))});
             let (mut out, mut size) = (vec![], 0);
             for (n, (i, v)) in top.iter().enumerate().skip(from) {
-                let d = describe(&c, &items, i, v)?;
+                let d = describe(&c, &people, &items, i, v)?;
                 size += d.to_string().len();
                 if size > PAGE && !out.is_empty() {
                     o["suite"] = json!(format!("Il reste des cartes : rappelle lire_tableau avec debut={n}."));
@@ -742,9 +872,12 @@ pub fn call(app: &Arc<App>, name: &str, a: &Value) -> Result<Value> {
             o["cartes"] = json!(out);
             if from == 0 {
                 let l: Vec<_> = lines.iter().map(|(i, v)| json!({"id": i, "de": v["a"]["id"], "vers": v["b"]["id"], "texte": v["label"]})).collect();
-                let rest: Vec<_> = kids(&items, Some(UNSORTED)).into_iter().take(100).map(|(i, v)| describe(&c, &items, i, v)).collect::<Result<_>>()?;
+                let rest: Vec<_> = kids(&items, Some(UNSORTED)).into_iter().take(100).map(|(i, v)| describe(&c, &people, &items, i, v)).collect::<Result<_>>()?;
                 o["lignes"] = json!(l);
                 o["a_trier"] = json!(rest);
+                if people.len() > 1 {
+                    o["personnes"] = json!(people.iter().map(|p| &p.1["name"]).collect::<Vec<_>>());
+                }
             }
             text(o)
         }
@@ -779,38 +912,113 @@ pub fn call(app: &Arc<App>, name: &str, a: &Value) -> Result<Value> {
         }
         "creer_tableau" => {
             let (parent, mut d) = (a["dans"].as_str(), Draft::default());
-            let mut c = writable(app, parent)?;
-            if !list(&a["cartes"]).is_empty() {
-                cards(&c, &mut d, list(&a["cartes"]))?;
-            }
-            let meta = json!({"color": color(a)?.unwrap_or("bleu"), "icon": icon(a)?});
-            let (id, made) = c.claude_board(parent, &title(need(a, "titre")?), meta, "A créé le tableau", d)?;
+            let (mut c, src) = ready(app, parent, a)?;
+            let name = title(need(a, "titre")?);
+            let mut meta = json!({"color": color(a)?, "icon": icon(a)?});
+            let what = "A créé le tableau";
+            let (id, made) = match a["copie_de"].as_str() {
+                Some(from) => {
+                    if !list(&a["cartes"]).is_empty() {
+                        bail!("Copie d'abord le tableau, puis ajoute les cartes avec ajouter_cartes.");
+                    }
+                    c.claude_whole(from)?;
+                    meta.as_object_mut().unwrap().retain(|_, v| !v.is_null());
+                    let id = c.duplicate(from, 0)?;
+                    c.claude_put(&id, parent, &name, meta, what, d)?
+                }
+                None => {
+                    if !list(&a["cartes"]).is_empty() {
+                        cards(&c, &src, &mut d, list(&a["cartes"]))?;
+                    }
+                    if meta["color"].is_null() {
+                        meta["color"] = json!("bleu");
+                    }
+                    let missing = std::mem::take(&mut d.missing);
+                    let (id, made) = c.claude_board(parent, &name, meta, what, d)?;
+                    return text(done(json!({"tableau": id, "cartes": made}), missing));
+                }
+            };
             text(json!({"tableau": id, "cartes": made}))
+        }
+        "modifier_tableau" => {
+            let id = need(a, "tableau")?;
+            let mut c = writable(app, Some(id))?;
+            let ops = board_ops(&c, id, a)?;
+            if ops.is_empty() {
+                bail!("Rien à changer sur ce tableau.");
+            }
+            c.claude_apply(id, "A modifié le tableau", json!([{"b": id, "ops": ops}]), &[])?;
+            text(json!("C'est fait."))
         }
         "ajouter_cartes" => {
             let id = need(a, "tableau")?;
-            let mut c = writable(app, Some(id))?;
+            let (mut c, src) = ready(app, Some(id), a)?;
             let mut d = Draft { items: c.glance(id)?.1, ..Default::default() };
-            cards(&c, &mut d, list(&a["cartes"]))?;
+            cards(&c, &src, &mut d, list(&a["cartes"]))?;
             let what = format!("A ajouté {}", plural(d.made.len(), "carte"));
-            text(json!({"cartes": c.claude_draft(id, id, &what, d)?}))
+            let missing = std::mem::take(&mut d.missing);
+            text(done(json!({"cartes": c.claude_draft(id, id, &what, d)?}), missing))
         }
         "storyboard" => storyboard(app, a),
         "modifier_cartes" => {
             let id = need(a, "tableau")?;
-            let mut c = writable(app, Some(id))?;
+            let (mut c, src) = ready(app, Some(id), a)?;
             let items = c.glance(id)?.1;
             let l = list(&a["changements"]);
             if l.is_empty() || l.len() > 200 {
                 bail!("Il faut entre 1 et 200 changements par appel.");
             }
-            let (mut ops, mut others) = (vec![], vec![]);
+            let (mut ops, mut others, mut now) = (vec![], vec![], vec![]);
             for ch in l {
-                change(&c, &items, ch, &mut ops, &mut others)?;
+                let was = need(ch, "id")?;
+                let is = change(&c, &src, &items, ch, &mut ops, &mut others)?;
+                if is != was {
+                    now.push(json!({"avant": was, "id": is}));
+                }
             }
             others.push(json!({"b": id, "ops": ops}));
             c.claude_apply(id, &format!("A modifié {}", plural(l.len(), "carte")), json!(others), &[])?;
+            text(if now.is_empty() { json!("C'est fait.") } else { json!({"cartes_remplacees": now}) })
+        }
+        "modifier_tableur" | "dessiner" => {
+            let id = need(a, "tableau")?;
+            let mut c = writable(app, Some(id))?;
+            let items = c.glance(id)?.1;
+            let Some(card) = a["carte"].as_str() else {
+                if name == "modifier_tableur" {
+                    need(a, "carte")?;
+                }
+                let mut v = gestes::ink(a)?;
+                v["z"] = json!(gestes::top(&items));
+                let new = new_id();
+                c.claude_apply(id, "A dessiné sur le tableau", json!([{"b": id, "ops": [{"o": "new", "id": new, "v": v}]}]), &[])?;
+                return text(json!({"carte": new}));
+            };
+            let v = editable(&items, card)?;
+            let (ops, what) = if name == "dessiner" {
+                (gestes::mark(card, v, a)?, "A dessiné sur une image")
+            } else if v["type"] == "table" {
+                (gestes::sheet(card, v, a)?, "A modifié un tableur")
+            } else {
+                bail!("Cette carte n'est pas un tableur.")
+            };
+            c.claude_apply(id, what, json!([{"b": id, "ops": ops}]), &[])?;
             text(json!("C'est fait."))
+        }
+        "deplacer_cartes" => text(json!({"cartes": lock().claude_move(a)?})),
+        "ranger_cartes" => {
+            let id = need(a, "tableau")?;
+            let mut c = writable(app, Some(id))?;
+            let items = c.glance(id)?.1;
+            let mut ids: Vec<String> = list(&a["cartes"]).iter().filter_map(|x| x.as_str().map(String::from)).collect();
+            if ids.is_empty() {
+                ids = kids(&items, None).into_iter().filter(|(_, v)| v["type"] != "line" && v["lock"] != true).map(|(i, _)| i.clone()).collect();
+            }
+            let ops = gestes::arrange(&items, &ids, need(a, "comment")?, a)?;
+            let new: Vec<&Value> = ops.iter().filter(|o| o["o"] == "new").map(|o| &o["id"]).collect();
+            let out = json!({"cartes_creees": new});
+            c.claude_apply(id, &format!("A rangé {}", plural(ids.len(), "carte")), json!([{"b": id, "ops": ops}]), &[])?;
+            text(out)
         }
         "supprimer_cartes" => {
             let id = need(a, "tableau")?;
@@ -818,7 +1026,9 @@ pub fn call(app: &Arc<App>, name: &str, a: &Value) -> Result<Value> {
             let items = c.glance(id)?.1;
             let mut ids: Vec<&str> = list(&a["cartes"]).iter().filter_map(Value::as_str).collect();
             for i in &ids {
-                editable(&items, i)?;
+                if items.get(*i).is_none_or(|v| v["type"] != "comment" || v["del"].is_number()) {
+                    editable(&items, i)?;
+                }
             }
             let n = ids.len();
             if n == 0 {
@@ -829,11 +1039,48 @@ pub fn call(app: &Arc<App>, name: &str, a: &Value) -> Result<Value> {
                     ids.push(i);
                 }
             }
-            let (t, me) = (now(), c.me.clone());
-            let ops: Vec<Value> = ids.iter().flat_map(|i| [json!({"o": "set", "id": i, "k": "del", "v": t}), json!({"o": "set", "id": i, "k": "delBy", "v": me})]).collect();
+            let ops: Vec<Value> = ids.iter().flat_map(|i| gestes::bin(&c.me, i)).collect();
             c.claude_apply(id, &format!("A mis {} à la corbeille", plural(n, "carte")), json!([{"b": id, "ops": ops}]), &[])?;
             text(json!("C'est fait. Les cartes sont dans la corbeille du tableau."))
         }
+        "corbeille" => bin(app, a),
+        "rechercher" => search(&lock(), a),
+        "lister_taches" => {
+            let mut c = lock();
+            let mut out = vec![];
+            for t in list(&c.tasks()?) {
+                let id = s(t, "b");
+                if c.claude_level(id)?.0 < READ || (t["done"] == true && a["terminees"] != true) {
+                    continue;
+                }
+                let v = json!({"due": t["due"], "who": t["who"]});
+                let mut o = Map::new();
+                gestes::tell(&c, &[(s(t, "who").into(), t["face"].clone())], &v, &mut o);
+                for (k, x) in [("tableau", &t["b"]), ("titre_du_tableau", &t["title"]), ("id", &t["item"]), ("texte", &t["body"])] {
+                    o.insert(k.into(), x.clone());
+                }
+                if t["done"] == true {
+                    o.insert("fait".into(), json!(true));
+                }
+                out.push(o);
+                if out.len() == 300 {
+                    break;
+                }
+            }
+            text(json!({"taches": out}))
+        }
+        "couleurs_image" => {
+            let (id, item) = (need(a, "tableau")?, need(a, "carte")?);
+            let v = {
+                let c = lock();
+                c.claude_may(id, READ)?;
+                c.glance(id)?.1.remove(item).filter(|v| v["type"] == "image" && !v["del"].is_number()).ok_or_else(|| anyhow!("Cette carte n'a pas d'image."))?
+            };
+            let path = app.file(s(&v, "file"), None).ok_or_else(|| anyhow!("Cette image n'est pas encore arrivée sur ce Mac."))?;
+            text(json!({"couleurs": crate::media::palette(&path, num(&v, "rot") as i64, &v["crop"], 6)?}))
+        }
+        "exporter" => export(app, a),
+        "versions" => versions(app, a),
         "annuler" => {
             let r = lock().claude_undo(None)?;
             text(json!(format!("Annulé : {}.{}", s(&r, "what"), if num(&r, "kept") > 0.0 { " Ce que la personne a retouché depuis est resté." } else { "" })))
@@ -858,6 +1105,184 @@ fn writable<'a>(app: &'a App, board: Option<&str>) -> Result<MutexGuard<'a, Core
     Ok(c)
 }
 
+/// Va chercher ce que la demande cite, sans retenir l'application, puis la verrouille pour écrire.
+fn ready<'a>(app: &'a App, board: Option<&str>, a: &Value) -> Result<(MutexGuard<'a, Core>, Sources)> {
+    drop(writable(app, board)?);
+    let mut src = app.gather(a)?;
+    let mut c = writable(app, board)?;
+    c.claude_ready(&mut src, board)?;
+    Ok((c, src))
+}
+/// Ajoute à la réponse ce qui n'a pas pu être chargé.
+fn done(mut v: Value, missing: Vec<Value>) -> Value {
+    if !missing.is_empty() {
+        v["non_charges"] = json!(missing);
+    }
+    v
+}
+
+/// Titre, couleur, icône et rôle de modèle d'un tableau.
+fn board_ops(core: &Core, id: &str, a: &Value) -> Result<Vec<Value>> {
+    let mut out = vec![];
+    let mut set = |k: &str, v: Value| out.push(json!({"o": "meta", "k": k, "v": v}));
+    if let Some(t) = a["titre"].as_str().map(title).filter(|t| !t.is_empty()) {
+        if id == core.home() {
+            bail!("L'accueil garde son nom.");
+        }
+        set("title", json!(t));
+    }
+    if let Some(c) = color(a)? {
+        set("color", json!(c));
+    }
+    if let Some(i) = icon(a)? {
+        set("icon", json!(i));
+    }
+    if let Some(m) = a["modele"].as_bool() {
+        set("tpl", if m { json!(true) } else { Value::Null });
+    }
+    Ok(out)
+}
+
+/// Ce que la corbeille d'un tableau contient, ou le retour de certaines cartes.
+fn bin(app: &App, a: &Value) -> Result<Value> {
+    let id = need(a, "tableau")?;
+    let back: Vec<&str> = list(&a["restaurer"]).iter().filter_map(Value::as_str).collect();
+    let mut c = app.core.lock().unwrap();
+    c.claude_may(id, if back.is_empty() { READ } else { WRITE })?;
+    let items = c.glance(id)?.1;
+    if back.is_empty() {
+        let mut l: Vec<_> = items.iter().filter(|(_, v)| v["del"].is_number() && v["type"] != "line").collect();
+        l.sort_by(|a, b| num(b.1, "del").total_cmp(&num(a.1, "del")));
+        let people = c.claude_people(id)?;
+        let mut out = vec![];
+        for (i, v) in l.into_iter().take(100) {
+            let mut o = describe(&c, &people, &items, i, v)?;
+            for k in ["x", "y", "l", "h"] {
+                o.as_object_mut().unwrap().remove(k);
+            }
+            out.push(o);
+        }
+        return text(json!({"corbeille": out}));
+    }
+    let mut ops = vec![];
+    let mut y = zone(&items).map_or(40.0, |z| z[3] + 50.0);
+    for i in &back {
+        let v = items.get(*i).filter(|v| v["del"].is_number()).ok_or_else(|| anyhow!("Cette carte n'est pas dans la corbeille : {i}."))?;
+        let mut set = |i: &str, k: &str, v: Value| ops.push(json!({"o": "set", "id": i, "k": k, "v": v}));
+        set(i, "del", Value::Null);
+        set(i, "delBy", Value::Null);
+        // Sa colonne n'est plus là : elle revient sur le tableau.
+        if v["in"].as_str().is_some_and(|p| p != UNSORTED && !back.contains(&p) && items.get(p).is_none_or(|p| p["del"].is_number())) {
+            if v["type"] == "task" {
+                bail!("Restaure d'abord la liste de cette tâche.");
+            }
+            for (k, x) in [("in", Value::Null), ("o", Value::Null), ("x", json!(40)), ("y", json!(y.round() as i64))] {
+                set(i, k, x);
+            }
+            y += height(&items, i, v, width(v)) + 20.0;
+        }
+        for (l, _) in items.iter().filter(|(l, x)| x["type"] == "line" && x["del"].is_number() && !back.contains(&l.as_str())) {
+            let ends = ["a", "b"].map(|e| s(&items[l][e], "id"));
+            let there = |e: &str| e.is_empty() || back.contains(&e) || items.get(e).is_some_and(|v| !v["del"].is_number());
+            if ends.contains(i) && ends.iter().all(|e| there(e)) && num(&items[l], "del") == num(v, "del") {
+                set(l, "del", Value::Null);
+                set(l, "delBy", Value::Null);
+            }
+        }
+    }
+    c.claude_apply(id, &format!("A restauré {}", plural(back.len(), "carte")), json!([{"b": id, "ops": ops}]), &[])?;
+    text(json!("C'est fait."))
+}
+
+/// Cherche dans les seuls tableaux autorisés, un par un : la recherche générale s'arrêterait aux autres.
+fn search(c: &Core, a: &Value) -> Result<Value> {
+    let (q, tag) = (s(a, "texte").trim(), s(a, "etiquette").trim().to_lowercase());
+    if q.is_empty() && tag.is_empty() {
+        bail!("Donne un texte ou une étiquette à chercher.");
+    }
+    let labels = c.store.labels()?;
+    let label = list(&labels).iter().find(|l| s(l, "name").to_lowercase() == tag).map(|l| s(l, "id"));
+    if !tag.is_empty() && label.is_none() {
+        bail!("Étiquette inconnue. Au choix : {}.", list(&labels).iter().map(|l| s(l, "name")).collect::<Vec<_>>().join(", "));
+    }
+    let ids: Vec<String> = match a["tableau"].as_str() {
+        Some(b) => {
+            c.claude_may(b, READ)?;
+            vec![b.into()]
+        }
+        None => c.store.db.prepare("SELECT id FROM boards WHERE trashed=0 ORDER BY modified DESC LIMIT 5000")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?,
+    };
+    let (mut boards, mut cards) = (vec![], vec![]);
+    let needle = q.to_lowercase();
+    for id in ids {
+        if c.claude_level(&id)?.0 < READ {
+            continue;
+        }
+        let name = c.info(&id)?["title"].clone();
+        if label.is_none() && a["tableau"].is_null() && boards.len() < 30 && name.as_str().is_some_and(|n| n.to_lowercase().contains(&needle)) {
+            boards.push(json!({"id": id, "titre": name}));
+        }
+        for i in list(&c.search(&json!({"q": q, "label": label, "board": id}))?["items"]) {
+            cards.push(json!({"tableau": id, "titre_du_tableau": name, "id": i["item"], "texte": i["body"]}));
+        }
+        if cards.len() >= 80 {
+            break;
+        }
+    }
+    text(json!({"tableaux": boards, "cartes": cards}))
+}
+
+/// Range un fichier dans Téléchargements. Claude n'en reçoit que le chemin.
+fn export(app: &Arc<App>, a: &Value) -> Result<Value> {
+    let (id, format) = (need(a, "tableau")?, need(a, "format")?);
+    if !["md", "txt", "docx", "zip", "creanote"].contains(&format) {
+        bail!("Format inconnu : {format}.");
+    }
+    {
+        let c = app.core.lock().unwrap();
+        c.claude_may(id, READ)?;
+        if format == "creanote" {
+            c.claude_whole(id)?;
+        }
+        c.claude_note(id, "A exporté le tableau", None)?;
+    }
+    let r = match format {
+        "creanote" => app.rpc("archive", json!({"b": id}))?,
+        _ => app.rpc("export", json!({"b": id, "item": a["carte"], "format": format}))?,
+    };
+    text(json!({"fichier": r["path"]}))
+}
+
+/// Les versions gardées d'un tableau : les lister, en garder une, ou en rouvrir une à côté.
+fn versions(app: &App, a: &Value) -> Result<Value> {
+    let id = need(a, "tableau")?;
+    let mut c = app.core.lock().unwrap();
+    c.claude_may(id, READ)?;
+    if let Some(n) = a["garder"].as_str().map(title).filter(|n| !n.is_empty()) {
+        c.claude_may(id, WRITE)?;
+        c.save_version(id, &n)?;
+        c.claude_note(id, "A gardé une version", None)?;
+        return text(json!("C'est fait."));
+    }
+    if let Some(v) = a["rouvrir"].as_i64() {
+        let all = c.versions(id)?;
+        if !list(&all).iter().any(|x| x["id"] == v) {
+            bail!("Cette version n'existe plus.");
+        }
+        let home = c.home();
+        let before = c.glance(&home)?.1;
+        let name = format!("{} ({})", s(&c.info(id)?, "title"), t("ancienne version"));
+        let new = c.open_version(v, &name)?["id"].clone();
+        c.claude_set(&json!({"b": new, "level": WRITE}))?;
+        let undo: Vec<Value> = c.glance(&home)?.1.into_keys().filter(|k| !before.contains_key(k)).map(|k| json!({"o": "new", "b": home, "id": k})).collect();
+        c.claude_tell(new.as_str().unwrap_or_default(), "A rouvert une ancienne version", &json!(undo))?;
+        return text(json!({"tableau": new}));
+    }
+    let all = c.versions(id)?;
+    let l: Vec<Value> = list(&all).iter().map(|v| json!({"id": v["id"], "date": gestes::said(v["at"].as_i64().unwrap_or(0)), "nom": v["name"], "cartes": v["cards"]})).collect();
+    text(json!({"versions": l}))
+}
+
 fn editable<'a>(items: &'a Items, id: &str) -> Result<&'a Value> {
     let v = items.get(id).filter(|v| !v["del"].is_number()).ok_or_else(|| anyhow!("Carte introuvable : {id}. Relis le tableau."))?;
     if v["lock"] == true {
@@ -869,97 +1294,169 @@ fn editable<'a>(items: &'a Items, id: &str) -> Result<&'a Value> {
     Ok(v)
 }
 
-fn change(core: &Core, items: &Items, a: &Value, ops: &mut Vec<Value>, others: &mut Vec<Value>) -> Result<()> {
+/// Champs propres au changement d'une carte, en plus des réglages communs.
+const EDIT: [&str; 19] = ["id", "texte", "titre", "legende", "x", "y", "svg", "source", "hex", "url", "lieu", "colonne", "rang", "de", "vers", "plan", "icone", "modele", "convertir"];
+
+/// Rend l'identifiant de la carte, nouveau si elle a été convertie.
+fn change(core: &Core, src: &Sources, items: &Items, a: &Value, ops: &mut Vec<Value>, others: &mut Vec<Value>) -> Result<String> {
     let id = need(a, "id")?;
-    let v = editable(items, id)?;
+    gestes::known(a, &EDIT)?;
+    let v = match items.get(id) {
+        // Déverrouiller est le seul geste possible sur une carte verrouillée.
+        Some(v) if v["lock"] == true && a["verrouillee"] == false && !v["del"].is_number() => v,
+        _ => editable(items, id)?,
+    };
     let kind = s(v, "type");
-    let known = ["id", "texte", "titre", "legende", "x", "y", "largeur", "couleur", "fait", "svg", "hex", "url", "colonne"];
-    if let Some(k) = a.as_object().into_iter().flatten().map(|x| x.0).find(|k| !known.contains(&k.as_str())) {
-        bail!("Changement inconnu : {k}.");
+    if let Some(to) = a["convertir"].as_str() {
+        if a.as_object().is_some_and(|o| o.len() > 2) {
+            bail!("Convertis d'abord la carte, puis change-la dans un autre appel.");
+        }
+        return gestes::convert(core, items, id, v, to, ops);
     }
     let n = ops.len();
     let mut set = |k: &str, x: Value| ops.push(json!({"o": "set", "id": id, "k": k, "v": x}));
-    for k in ["x", "y"] {
-        if let Some(x) = given(a, k, -1e6, 1e6) {
-            if kind == "line" || !v["in"].is_null() {
-                bail!("La carte {id} n'a pas de position propre : elle suit sa colonne ou ses extrémités.");
+    let (x, y) = (given(a, "x", -1e6, 1e6), given(a, "y", -1e6, 1e6));
+    if x.is_some() || y.is_some() {
+        if kind == "line" || kind == "task" {
+            bail!("La carte {id} n'a pas de position propre : elle suit sa colonne ou ses extrémités.");
+        }
+        if !v["in"].is_null() {
+            if x.is_none() || y.is_none() {
+                bail!("Pour sortir la carte {id} de sa colonne, donne x et y.");
             }
-            set(k, json!(x));
+            for (k, x) in [("in", Value::Null), ("o", Value::Null), ("z", json!(gestes::top(items)))] {
+                set(k, x);
+            }
+        }
+        for (k, x) in [("x", x), ("y", y)] {
+            if let Some(x) = x {
+                set(k, json!(x));
+            }
         }
     }
     if let Some(w) = given(a, "largeur", 80.0, 2000.0) {
         set("w", json!(w));
     }
-    if kind == "task" && let Some(d) = a["fait"].as_bool() {
-        set("done", if d { json!(true) } else { Value::Null });
-    }
     if kind == "swatch" && !a["hex"].is_null() {
         set("hex", json!(hex(a)?));
     }
-    if kind == "link" && let Some(u) = a["url"].as_str() {
+    if kind == "link" && let Some(u) = a["url"].as_str().map(str::trim) {
         if !markdown::safe_url(u) {
             bail!("Adresse refusée : {u}");
         }
         set("url", json!(u));
+        let p = src.link(u).cloned().unwrap_or_default();
+        set("desc", p["desc"].clone());
+        set("prev", p["prev"].clone());
+        set("seen", if p.is_null() { Value::Null } else { json!(true) });
+        if a["titre"].is_null() && !p["title"].is_null() {
+            set("title", p["title"].clone());
+        }
+    }
+    if kind == "map" && let Some(q) = a["lieu"].as_str() {
+        let p = src.place(q)?;
+        for k in ["place", "lat", "lon"] {
+            set(k, p[k].clone());
+        }
+    }
+    if let Some(p) = a["plan"].as_str() {
+        let back = items.values().filter_map(|v| v["z"].as_f64()).fold(0.0, f64::min) as i64 - 1;
+        set("z", json!(match p {
+            "devant" => gestes::top(items) + n as i64,
+            "derriere" => back - n as i64,
+            _ => bail!("Un plan est « devant » ou « derriere »."),
+        }));
     }
     if let Some(col) = a["colonne"].as_str() {
-        if items.get(col).is_none_or(|c| c["type"] != "column" || c["del"].is_number()) || matches!(kind, "column" | "line" | "task" | "ink") {
+        let holder = items.get(col).filter(|c| !c["del"].is_number()).map(|c| s(c, "type"));
+        let fits = match kind {
+            "task" => holder == Some("todo"),
+            "column" | "line" | "ink" => false,
+            _ => holder == Some("column") || col == "a_trier",
+        };
+        if !fits {
             bail!("La carte {id} ne peut pas aller dans {col}.");
         }
-        let last = kids(items, Some(col)).last().map_or(0.0, |(_, v)| num(v, "o"));
-        for (k, x) in [("in", json!(col)), ("o", json!(last + 1.0 + n as f64 * 1e-3)), ("x", Value::Null), ("y", Value::Null)] {
+        let col = if col == "a_trier" { UNSORTED } else { col };
+        let o = gestes::rank(items, col, a["rang"].as_u64().map(|n| n as usize)) + n as f64 * 1e-5;
+        for (k, x) in [("in", json!(col)), ("o", json!(o)), ("x", Value::Null), ("y", Value::Null), ("grp", Value::Null)] {
             set(k, x);
         }
+    } else if let Some(at) = a["rang"].as_u64() {
+        let col = v["in"].as_str().ok_or_else(|| anyhow!("« rang » ne sert qu'aux cartes d'une colonne ou d'une liste."))?;
+        // La carte elle-même ne compte pas dans le rang visé.
+        let mut rest = items.clone();
+        rest.remove(id);
+        set("o", json!(gestes::rank(&rest, col, Some(at as usize)) + n as f64 * 1e-5));
     }
-    if kind == "image" && let Some(svg) = a["svg"].as_str() {
-        let c = image_card(core, svg, s(v, "name").trim_end_matches(".svg"))?;
-        for k in ["file", "name", "mime", "size", "nw", "nh"] {
-            set(k, c[k].clone());
+    if matches!(kind, "image" | "sketch" | "file") && (a["svg"].is_string() || a["source"].is_string()) {
+        let c = match a["svg"].as_str() {
+            Some(svg) => image_card(core, svg, s(v, "name").trim_end_matches(".svg"))?,
+            None => src.file(s(a, "source"), kind != "file")?,
+        };
+        for k in ["type", "file", "name", "mime", "size", "nw", "nh", "prev", "rot", "crop"] {
+            if !same(&v[k], &c[k]) {
+                set(k, c[k].clone());
+            }
         }
-        set("crop", Value::Null);
-    }
-    let mut meta = vec![];
-    if let Some(c) = color(a)? {
-        match kind {
-            "board" => meta.push(json!({"o": "meta", "k": "color", "v": c})),
-            "note" | "column" | "todo" | "doc" | "table" | "task" | "line" => set("color", json!(c)),
-            _ => set("strip", json!(c)),
+        // Un croquis devient cette image ; sur une autre image, les traits n'auraient plus de sens.
+        for (k, _) in v.as_object().into_iter().flatten().filter(|(k, _)| k.starts_with("s:") || matches!(k.as_str(), "sw" | "sh")) {
+            set(k, Value::Null);
         }
     }
-    if let Some(t) = a["titre"].as_str().map(title) {
-        match kind {
-            "board" => meta.push(json!({"o": "meta", "k": "title", "v": t})),
-            "line" => set("label", json!(t)),
-            "column" | "todo" | "link" | "swatch" | "doc" | "table" => set("title", json!(t)),
+    let new_kind = if kind == "sketch" && ops[n..].iter().any(|o| o["k"] == "type") { "image" } else { kind };
+    ops.extend(gestes::settings(src, new_kind, v, a)?.into_iter().map(|(k, x)| json!({"o": "set", "id": id, "k": k, "v": x})));
+    if kind == "task" && let Some(d) = a["fait"].as_bool() {
+        gestes::finish(items, id, v, d, ops)?;
+    }
+    if kind == "line" {
+        for (k, e) in [("de", "a"), ("vers", "b")] {
+            if a[k].is_string() {
+                ops.push(json!({"o": "set", "id": id, "k": e, "v": tip(items, &HashMap::new(), a, k)?}));
+            }
+        }
+    }
+    if kind == "board" {
+        let r = s(v, "ref");
+        let meta = board_ops(core, r, a)?;
+        if !meta.is_empty() {
+            core.claude_may(r, WRITE)?;
+            others.push(json!({"b": r, "ops": meta}));
+        }
+    } else if let Some(t) = a["titre"].as_str().map(title) {
+        let k = match kind {
+            "line" => "label",
+            "column" | "todo" | "link" | "swatch" | "doc" | "table" => "title",
+            "image" | "file" => "name",
             _ => bail!("Une carte de ce type n'a pas de titre : utilise texte ou legende."),
-        }
-    }
-    if !meta.is_empty() {
-        core.claude_may(s(v, "ref"), WRITE)?;
-        others.push(json!({"b": v["ref"], "ops": meta}));
+        };
+        ops.push(json!({"o": "set", "id": id, "k": k, "v": t}));
     }
     if let Some(t) = a["texte"].as_str() {
-        if !matches!(kind, "note" | "doc" | "task") {
+        if kind == "line" {
+            ops.push(json!({"o": "set", "id": id, "k": "label", "v": (!t.trim().is_empty()).then(|| title(t))}));
+        } else if matches!(kind, "note" | "doc" | "task") {
+            ops.push(json!({"o": "text", "id": id, "k": "text", "v": markdown::parse(t)}));
+        } else {
             bail!("Une carte de ce type n'a pas de texte : utilise titre ou legende.");
         }
-        ops.push(json!({"o": "text", "id": id, "k": "text", "v": markdown::parse(t)}));
     }
     if let Some(t) = a["legende"].as_str() {
         if !matches!(kind, "image" | "link" | "file" | "sketch" | "map") {
             bail!("Une carte de ce type n'a pas de légende.");
         }
-        ops.push(json!({"o": "text", "id": id, "k": "cap", "v": markdown::parse(t)}));
+        ops.push(if t.trim().is_empty() { json!({"o": "set", "id": id, "k": "cap", "v": null}) } else { json!({"o": "text", "id": id, "k": "cap", "v": markdown::parse(t)}) });
     }
-    if ops.len() == n && a["couleur"].is_null() && a["titre"].is_null() {
+    if ops.len() == n && !others.iter().any(|o| kind == "board" && o["b"] == v["ref"]) {
         bail!("Rien à changer sur la carte {id}.");
     }
-    Ok(())
+    Ok(id.into())
 }
 
 /// Un plan par carte : le dessin, et tout le reste en légende. La présentation les montre dans l'ordre.
 fn storyboard(app: &App, a: &Value) -> Result<Value> {
     let into = a["tableau"].as_str();
-    let mut c = writable(app, into.or(a["dans"].as_str()))?;
+    let (mut c, src) = ready(app, into.or(a["dans"].as_str()), a)?;
     let plans = list(&a["plans"]);
     if plans.is_empty() || plans.len() > 100 {
         bail!("Un storyboard a entre 1 et 100 plans.");
@@ -988,9 +1485,15 @@ fn storyboard(app: &App, a: &Value) -> Result<Value> {
         let mut low = 0f64;
         for (i, p) in row.iter().enumerate() {
             let n = first + r * cols + i;
+            let frame = || json!({"type": "sketch", "sw": sw, "sh": sh});
             let mut v = match p["dessin"].as_str().filter(|x| !x.trim().is_empty()) {
+                // Une image existante passe avant un dessin. Si elle manque, la case reste à remplir.
+                _ if !s(p, "image").trim().is_empty() => src.file(s(p, "image"), true).unwrap_or_else(|e| {
+                    d.missing.push(json!({"plan": n, "source": p["image"], "raison": t(&e.to_string())}));
+                    frame()
+                }),
                 Some(svg) => image_card(&c, svg, &format!("{}{n}", t("Plan "))).map_err(|e| anyhow!("Plan {n} : {e}"))?,
-                None => json!({"type": "sketch", "sw": sw, "sh": sh}),
+                None => frame(),
             };
             // Le numéro et les données techniques sur une ligne, puis l'action, le dialogue et le son.
             let tech: Vec<String> = ["cadrage", "mouvement", "duree"].iter().filter_map(|k| p[*k].as_str()).map(title).filter(|t| !t.is_empty()).collect();
@@ -1018,10 +1521,11 @@ fn storyboard(app: &App, a: &Value) -> Result<Value> {
         }
         y += low + 30.0;
     }
+    let missing = std::mem::take(&mut d.missing);
     let what = format!("A créé un storyboard de {} plan{}", plans.len(), if plans.len() > 1 { "s" } else { "" });
     let (id, made) = match into {
         Some(b) => (b.to_string(), c.claude_draft(b, b, &what, d)?),
         None => c.claude_board(a["dans"].as_str(), &name, json!({"color": "lilas", "icon": "clap"}), &what, d)?,
     };
-    text(json!({"tableau": id, "plans": made}))
+    text(done(json!({"tableau": id, "plans": made}), missing))
 }

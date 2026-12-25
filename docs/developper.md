@@ -30,7 +30,7 @@ Puis ouvre `http://localhost:7700` : c'est la même application, servie à un na
 - **Clé de création** (`CREATE_KEY`), facultative : lève les limites, et ferme n'importe quelle salle. Elle ne doit jamais être mise dans l'application.
 - **Limites du serveur ouvert** (`relay/wrangler.jsonc`) : place par salle et au total, nouvelles salles par jour, effacement après une longue absence. Le Mac propriétaire refait alors la salle et y renvoie tout.
 - **Retrait d'une personne** : nouvelle clé, nouvelle salle, ancienne effacée. Chaque personne qui reste reçoit la nouvelle clé, chiffrée pour son seul Mac (X25519).
-- **Claude** : `core/src/mcp.rs` (relais lancé par `creanote --mcp`, outils), `core/src/claude.rs` (droits, journal, actions), `core/src/dessin.rs` (filtrage des dessins SVG).
+- **Claude** : `core/src/mcp.rs` (relais lancé par `creanote --mcp`, outils), `core/src/claude.rs` (droits, journal, actions), `core/src/claude/gestes.rs` (réglages, tableur, traits, rangement), `core/src/claude/sources.rs` (images, liens et lieux, chargés par l'application), `core/src/dessin.rs` (filtrage des dessins SVG).
 - **Navigateur** : `extension` et `core/src/capture.rs`, reliés par « native messaging », sans port réseau. Ne change pas `key` dans `extension/manifest.json` : l'identifiant autorisé en dépend.
 
 ## Construire
