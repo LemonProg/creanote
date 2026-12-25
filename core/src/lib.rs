@@ -1,4 +1,5 @@
 //! Cœur de CreaNote : tout ce qui touche aux données. L'interface passe par [`App::rpc`].
+#![recursion_limit = "512"]
 #[cfg(not(target_arch = "wasm32"))]
 pub mod archive;
 pub mod board;
